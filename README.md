@@ -26,14 +26,53 @@ We present a hybrid quantum-classical architecture that replaces classical modul
 
 ---
 
-## Results
+## Results (updated November 2026)
 
-| Model | Accuracy | Precision | Recall | F1 | AUC | Params | GPU (GB) |
-|-------|:--------:|:---------:|:------:|:--:|:---:|:------:|:--------:|
-| **Quantum-ViT-LLM** | **97.52%** | 97.49% | **98.57%** | **98.43%** | **96.65%** | 88.4M | 1.79 |
-| Classical-ViT-LLM | 97.52% | 97.49% | 98.28% | 98.38% | 96.42% | 88.4M | 1.79 |
+> **Short version:** the quantum modules give **no benefit** on this task, and the ~97% accuracy this
+> README used to report was **not a real diagnostic result**: the radiology report text leaks the label.
 
-The quantum model achieves **competitive accuracy and superior recall** — critical for clinical use where missing a disease (false negative) is more costly than a false alarm.
+### 1. The earlier 97.52% numbers measured text reading, not diagnosis
+
+The first version of this README reported 97.52% accuracy for both the quantum and classical models.
+Follow-up experiments showed why both scored so high: the label comes from the `Problems` column, which is
+derived from the same radiology report the model reads. A plain bag-of-words model with **no image at all**
+(TF-IDF + logistic regression, patient-grouped split) can read the answer straight from the text:
+
+| Text field given to the model | Rows | Text-only AUC (no image) | Verdict |
+|---|---|---|---|
+| findings + impression | 7,426 | **0.9893** | leaks the label |
+| findings | 6,469 | **0.9821** | leaks the label |
+| impression | 7,414 | 0.8614 | leaks the label |
+| **indication** | 7,307 | **0.5941** | usable |
+| *(image only, ViT-Small, for reference)* | | *0.7954* | |
+
+So the old table compared two models that were both reading the answer. That table has been removed. The
+code in this repository is the **original pipeline** (report text from findings + impression, stratified
+split) and reproduces the leak. Treat it as a record of that setup, not as a diagnostic model.
+
+### 2. Controlled comparison on the leak-free field
+
+All later experiments used only the `indication` field, patient-grouped splits, and controls designed so
+that a null result could be reported:
+
+| Arm (5 seeds, quantum and classical cores matched at 180 parameters) | AUC | Train time |
+|---|---|---|
+| classical core | **0.7463** | 0.11 min |
+| quantum core, frozen at random init | 0.7435 | 4.00 min |
+| quantum core, trained | 0.7391 | 5.21 min |
+
+- **Matched classical twin:** the quantum core lost on **5/5** seeds.
+- **Frozen random circuit:** training the circuit was no better than leaving it random (5/5 seeds).
+- **No effect anywhere else either:** a 6-configuration architecture sweep, 60 → 360 circuit
+  parameters, ViT-Small vs ViT-Base, and 255 → 5,111 training rows all gave the same flat result.
+- **One false positive, explained:** a 3-seed "quantum win" (6/6 runs, sign test p = 0.031)
+  disappeared at 10 seeds against scale-matched classical controls (p = 1.00).
+- **Cost:** the quantum version trained **46.5x slower** for the same accuracy.
+
+**Conclusion:** on IU X-Ray, the 6-qubit variational circuits add nothing over matched classical
+modules. The leakage finding matters more widely: multimodal IU X-Ray results that feed findings or
+impression text to the model mostly measure text classification. A manuscript reporting this
+negative result is in preparation.
 
 ---
 
@@ -115,7 +154,7 @@ quantum-vit-llm/
 ### 1. Install dependencies
 
 ```bash
-git clone https://github.com/UpendraSurya/quantum-vit-llm.git
+git clone https://github.com/KarthikeyaMogulluri/quantum-vit-llm.git
 cd quantum-vit-llm
 
 python -m venv .venv
@@ -198,8 +237,8 @@ Uses `shap.maskers.Text` with the DistilBERT tokenizer for token-level attributi
 | Name | Indiana University Chest X-Ray |
 | Samples | 7,466 (image + radiology report pairs) |
 | Classes | Normal (0) / Abnormal (1) |
-| Split | 80% train / 20% test (stratified) |
-| Label source | `Problems` column — "normal" → 0, anything else → 1 |
+| Split | 80% train / 20% test (stratified) in this code; the later controlled experiments used patient-grouped splits |
+| Label source | `Problems` column — "normal" → 0, anything else → 1 (derived from the same report text, which is why findings/impression leak the label; see Results) |
 
 ---
 
@@ -222,7 +261,7 @@ Uses `shap.maskers.Text` with the DistilBERT tokenizer for token-level attributi
 @article{quantum_vit_llm_2026,
   title   = {Quantum-Enhanced Vision Transformer with LLM Fusion for Explainable Medical Image Diagnosis},
   author  = {Mogulluri, Karthikeya Venkata Raghava and Jonnalagadda, Upendra Surya Narayana and Singh, Amritpal},
-  journal = {IEEE Conference},
+  note    = {Manuscript in preparation (negative result and label-leakage finding)},
   year    = {2026}
 }
 ```
